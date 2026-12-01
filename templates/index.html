@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b111b">
+  <meta name="description" content="Explora el efecto de la composición molar sobre la envolvente de fases de una mezcla de 14 componentes.">
+  <title>Envolvente de fases | Laboratorio P–T</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script id="settings" type="application/json">{{ settings | tojson }}</script>
+  <script defer src="{{ url_for('plotly_js') }}"></script>
+  <script defer src="{{ url_for('static', filename='app.js') }}"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="frame topbar-inner">
+      <a class="brand" href="./">
+        <span class="brand-mark" aria-hidden="true">P<span>·</span>T</span>
+        Laboratorio P–T
+      </a>
+      <span class="top-model">Peng–Robinson 78 <span>·</span> QMR</span>
+    </div>
+  </header>
+  <main class="frame">
+    <div class="intro">
+      <h1>Envolvente de fases</h1>
+      <p>Explora cómo cambia el equilibrio líquido–vapor al modificar la composición de la mezcla.</p>
+    </div>
+
+    <div class="dashboard">
+      <section class="panel phase-panel" aria-labelledby="phase-title">
+        <header class="panel-heading">
+          <div>
+            <h2 id="phase-title">Diagrama P–T</h2>
+            <p>Presión frente a temperatura</p>
+          </div>
+          <div class="phase-key" aria-label="Leyenda">
+            <span><i class="line-bubble"></i>Burbuja</span>
+            <span><i class="line-dew"></i>Rocío</span>
+            <span><i class="diamond"></i>Crítico</span>
+          </div>
+        </header>
+        <div class="plot-shell">
+          <div id="phase-plot" class="phase-plot" aria-label="Gráfico de presión y temperatura"></div>
+          <div id="plot-message" class="plot-message" hidden></div>
+        </div>
+        <div class="phase-footer" aria-live="polite">
+          <span id="phase-status" role="status">Calculando envolvente…</span>
+          <span id="critical-values"></span>
+        </div>
+      </section>
+
+      <section class="panel controls-panel" aria-labelledby="controls-title">
+        <header class="panel-heading">
+          <div>
+            <h2 id="controls-title">Composición</h2>
+            <p>Edita la mezcla de 14 componentes</p>
+          </div>
+        </header>
+        <fieldset class="segmented">
+          <legend class="sr-only">Modo de edición</legend>
+          <label><input type="radio" value="groups" name="mode" checked><span>Por grupos</span></label>
+          <label><input type="radio" value="individual" name="mode"><span>Individual</span></label>
+        </fieldset>
+        <p id="mode-help" class="mode-help">Los gases completan el porcentaje restante.</p>
+        <div id="controls"></div>
+        <div id="shares" class="shares" aria-label="Fracciones molares por grupo"></div>
+        <button id="reset" type="button" class="reset">Restaurar solo gases</button>
+      </section>
+
+      <section class="panel composition-panel" aria-labelledby="composition-title">
+        <header class="panel-heading">
+          <div>
+            <h2 id="composition-title">Composición molar</h2>
+            <p>Fracción molar por componente</p>
+          </div>
+          <div class="composition-key"><i></i> Mezcla de referencia</div>
+        </header>
+        <div id="composition-plot" class="composition-plot" aria-label="Gráfico de fracciones molares por componente"></div>
+      </section>
+    </div>
+    <footer class="page-footer">Equilibrio líquido–vapor calculado con <a href="https://pypi.org/project/yaeos/">yaeos</a>.</footer>
+  </main>
+</body>
+</html>
