@@ -24,11 +24,15 @@
   <main class="frame">
     <div class="intro">
       <h1>Envolvente de fases</h1>
-      <p>Explora cómo cambia el equilibrio líquido–vapor al modificar la composición de la mezcla.</p>
+      <p>Explora el equilibrio líquido–vapor y simula ensayos PVT con la misma composición.</p>
     </div>
 
+    <div class="view-tabs" role="tablist" aria-label="Vistas del laboratorio">
+      <button type="button" id="phase-tab" role="tab" aria-selected="true" aria-controls="phase-panel">Envolvente P–T</button>
+      <button type="button" id="pvt-tab" role="tab" aria-selected="false" aria-controls="pvt-panel" tabindex="-1">Ensayos PVT</button>
+    </div>
     <div class="dashboard">
-      <section class="panel phase-panel" aria-labelledby="phase-title">
+      <section id="phase-panel" class="panel experiment-panel" role="tabpanel" aria-labelledby="phase-tab">
         <header class="panel-heading">
           <div>
             <h2 id="phase-title">Diagrama P–T</h2>
@@ -47,6 +51,46 @@
         <div class="phase-footer" aria-live="polite">
           <span id="phase-status" role="status">Calculando envolvente…</span>
           <span id="critical-values"></span>
+        </div>
+      </section>
+
+      <section id="pvt-panel" class="panel experiment-panel" role="tabpanel" aria-labelledby="pvt-tab" hidden>
+        <header class="panel-heading">
+          <div>
+            <h2>Ensayos PVT</h2>
+            <p>Despresurización isotérmica de la mezcla actual</p>
+          </div>
+        </header>
+        <form id="pvt-form" class="pvt-form">
+          <div class="pvt-form-row">
+            <label>Temperatura de reservorio (°C)
+              <input id="reservoir-temperature" type="number" min="-173.15" max="1226.85" step="any" value="100" required>
+            </label>
+            <button type="submit" class="calculate">Calcular ensayos</button>
+          </div>
+          <details class="pvt-options">
+            <summary>Presiones del ensayo y condiciones de superficie</summary>
+            <div class="pvt-inputs">
+              <label>Presión máxima (bar)
+                <input id="pressure-max" type="number" min="0.01" max="2500" step="any" placeholder="Automática">
+              </label>
+              <label>Presión mínima (bar)
+                <input id="pressure-min" type="number" min="0.01" max="2500" step="any" placeholder="Automática">
+              </label>
+              <label>Temperatura de superficie (°C)
+                <input id="surface-temperature" type="number" min="-173.15" max="1226.85" step="any" value="{{ settings.surface.temperature }}" required>
+              </label>
+              <label>Presión de superficie (bar)
+                <input id="surface-pressure" type="number" min="0.01" max="2500" step="any" value="{{ settings.surface.pressure }}" required>
+              </label>
+            </div>
+          </details>
+        </form>
+        <p id="pvt-status" class="pvt-status" role="status"></p>
+        <div id="pvt-results" hidden>
+          <dl id="pvt-summary" class="pvt-summary"></dl>
+          <p id="pvt-criteria" class="pvt-criteria"></p>
+          <div id="pvt-charts"></div>
         </div>
       </section>
 

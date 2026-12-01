@@ -113,6 +113,7 @@ class ModelVariant:
                 "temperatures": np.asarray(env.temperatures, dtype=float).ravel(),
                 "pressures": np.asarray(env.pressures, dtype=float).ravel(),
                 "kinds": np.asarray(env.main_phases_kinds).ravel(),
+                "incipient": env.reference_phase_compositions,
                 "critical_t": np.asarray(env.critical_temperatures, dtype=float).ravel(),
                 "critical_p": np.asarray(env.critical_pressures, dtype=float).ravel(),
             }
@@ -178,3 +179,18 @@ def compute_envelope(raw):
     # yaeos administra objetos nativos. Serializar el acceso a las variantes.
     with _SOLVER_LOCK:
         return _envelope_cached(tuple(z / total))
+
+
+def compute_pvt(raw, temperature, pressure_max, pressure_min, surface_t, surface_p):
+    """Reutiliza la misma mezcla, envolvente y acceso serializado al EOS."""
+    from pvt_model import simulate
+
+    z = np.asarray(raw, dtype=float)
+    z = z / z.sum()
+    indices = tuple(np.flatnonzero(z))
+    with _SOLVER_LOCK:
+        envelope = _envelope_cached(tuple(z))
+        return simulate(
+            _variant(indices).model, z[list(indices)], envelope,
+            temperature, pressure_max, pressure_min, surface_t, surface_p,
+        )

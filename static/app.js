@@ -31,9 +31,21 @@ let graphFrame;
 let requestTimer;
 let requestVersion = 0;
 let controller;
+let envelopeData;
+
+const pvtForm = document.querySelector("#pvt-form");
+const pvtStatus = document.querySelector("#pvt-status");
+const pvtResults = document.querySelector("#pvt-results");
+const pvtCharts = document.querySelector("#pvt-charts");
+const tabs = [...document.querySelectorAll('[role="tab"]')];
+let pvtController;
+let pvtVersion = 0;
+let pvtData;
 
 const format = new Intl.NumberFormat("es", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
 const detailedFormat = new Intl.NumberFormat("es", { maximumFractionDigits: 4, minimumFractionDigits: 2 });
+const kelvinOffset = 273.15;
+const toCelsius = kelvin => kelvin - kelvinOffset;
 
 function groupShares(molar) {
   return Object.fromEntries(groupNames.map(name => [
@@ -250,39 +262,58 @@ function drawPhase(data) {
       if (!selected.some(Boolean)) continue;
       traces.push({
         type: "scatter", mode: "lines",
-        x: selected.map(point => point?.[0] ?? null), y: selected.map(point => point?.[1] ?? null),
+        x: selected.map(point => point ? toCelsius(point[0]) : null),
+        y: selected.map(point => point?.[1] ?? null),
         line: { color, width: 3 }, name: label,
-        hovertemplate: "%{x:.1f} K · %{y:.2f} bar<extra>%{fullData.name}</extra>",
+        hovertemplate: "%{x:.1f} °C · %{y:.2f} bar<extra>%{fullData.name}</extra>",
       });
     }
     if (data.critical.length) {
       traces.push({
         type: "scatter", mode: "markers", name: "Crítico",
-        x: data.critical.map(point => point[0]), y: data.critical.map(point => point[1]),
+        x: data.critical.map(point => toCelsius(point[0])), y: data.critical.map(point => point[1]),
         marker: { color: "#eef4fa", size: 10, symbol: "diamond", line: { color: "#111a28", width: 1.5 } },
-        hovertemplate: "%{x:.1f} K · %{y:.2f} bar<extra>Crítico</extra>",
+        hovertemplate: "%{x:.1f} °C · %{y:.2f} bar<extra>Crítico</extra>",
       });
     }
   }
   const points = data ? [...data.curve.filter(Boolean), ...data.critical] : [];
-  const temperature = points.map(point => point[0]);
+  const temperature = points.map(point => toCelsius(point[0]));
   const pressure = points.map(point => point[1]);
-  const axisRange = values => {
+  const isotherm = data && pvtData;
+  const isothermTemperature = isotherm ? toCelsius(isotherm.temperature) : null;
+  if (isotherm) {
+    temperature.push(isothermTemperature);
+    if (isotherm.saturation !== null) {
+      pressure.push(isotherm.saturation);
+      traces.push({
+        type: "scatter", mode: "markers", name: "Saturación PVT",
+        x: [isothermTemperature], y: [isotherm.saturation],
+        marker: { color: "#82a7ff", symbol: "circle-open", size: 13, line: { width: 2 } },
+        hovertemplate: "%{x:.2f} °C · %{y:.2f} bar<extra>Saturación PVT</extra>",
+      });
+    }
+  }
+  const axisRange = (values, lowerBound) => {
     const min = Math.min(...values);
     const max = Math.max(...values);
     const padding = Math.max(0.01, (max - min) * 0.045);
-    return [Math.max(0, min - padding), max + padding];
+    return [Math.max(lowerBound, min - padding), max + padding];
   };
   return Plotly.react(phasePlot, traces, {
     ...layout,
+    shapes: isotherm ? [{
+      type: "line", x0: isothermTemperature, x1: isothermTemperature,
+      yref: "paper", y0: 0, y1: 1, line: { color: "#82a7ff", dash: "dot", width: 1.5 },
+    }] : [],
     margin: { l: 54, t: 14, r: 16, b: 51 },
     xaxis: {
-      ...axis, title: { text: "Temperatura (K)" }, visible: Boolean(data),
-      range: data ? axisRange(temperature) : undefined,
+      ...axis, title: { text: "Temperatura (°C)" }, visible: Boolean(data),
+      range: data ? axisRange(temperature, -kelvinOffset) : undefined,
     },
     yaxis: {
       ...axis, title: { text: "Presión (bar)" }, visible: Boolean(data),
-      range: data ? axisRange(pressure) : undefined,
+      range: data ? axisRange(pressure, 0) : undefined,
     },
     dragmode: "zoom",
   }, { ...config, doubleClick: "reset" });
@@ -292,6 +323,8 @@ function invalidateRequest(status) {
   requestVersion++;
   clearTimeout(requestTimer);
   controller?.abort();
+  envelopeData = null;
+  invalidatePvt();
   phasePlot.style.opacity = "0.45";
   phaseStatus.textContent = status;
   criticalValues.textContent = "";
@@ -302,7 +335,10 @@ function scheduleEnvelope() {
   invalidateRequest("Calculando envolvente…");
   const version = requestVersion;
   const values = weights.slice();
-  requestTimer = setTimeout(() => calculateEnvelope(values, version), 180);
+  requestTimer = setTimeout(() => {
+    calculateEnvelope(values, version);
+    if (!pvtForm.closest("[role=tabpanel]").hidden && pvtForm.checkValidity()) calculatePvt();
+  }, 180);
 }
 
 async function calculateEnvelope(values, version) {
@@ -321,6 +357,7 @@ async function calculateEnvelope(values, version) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "No se pudo calcular la envolvente.");
     if (version !== requestVersion) return;
+    envelopeData = data;
     await drawPhase(data);
     if (version !== requestVersion) return;
 
@@ -328,7 +365,7 @@ async function calculateEnvelope(values, version) {
     phaseStatus.textContent = "Envolvente actualizada";
     const critical = data.critical;
     if (critical.length === 1) {
-      criticalValues.textContent = `Crítico · ${format.format(critical[0][0])} K · ${format.format(critical[0][1])} bar`;
+      criticalValues.textContent = `Crítico · ${format.format(toCelsius(critical[0][0]))} °C · ${format.format(critical[0][1])} bar`;
     } else if (critical.length > 1) {
       criticalValues.textContent = `${critical.length} puntos críticos`;
     }
@@ -343,6 +380,187 @@ async function calculateEnvelope(values, version) {
     plotMessage.hidden = false;
   }
 }
+
+const pvtMetrics = {
+  relative_volume: ["Volumen relativo", "V / Vref", "#56e4cb"],
+  liquid_percent: ["Volumen de líquido", "% del volumen total", "#82a7ff"],
+  z_factor: ["Factor de compresibilidad", "Z total", "#ffbb78"],
+  produced_percent: ["Gas acumulado retirado", "% molar de la carga inicial", "#56e4cb"],
+  gas_z: ["Factor de compresibilidad del gas", "Z del gas", "#ffbb78"],
+};
+const pvtAssays = {
+  CCE: ["Expansión a composición constante", ["relative_volume", "liquid_percent", "z_factor"]],
+  DL: ["Liberación diferencial", ["liquid_percent", "produced_percent", "gas_z"]],
+  CVD: ["Agotamiento a volumen constante", ["liquid_percent", "produced_percent", "gas_z"]],
+};
+
+function invalidatePvt() {
+  pvtVersion++;
+  pvtController?.abort();
+  pvtController = null;
+  pvtData = null;
+  pvtResults.hidden = true;
+  pvtStatus.textContent = "Calcula los ensayos para las condiciones actuales.";
+}
+
+function drawPvt(data) {
+  const summary = document.querySelector("#pvt-summary");
+  const saturationLabel = { bubble: "Burbuja", dew: "Rocío", critical: "Crítico" }[data.kind];
+  const items = [
+    ["Fluido estimado", data.fluid],
+    ["Saturación", saturationLabel
+      ? `${saturationLabel} · ${format.format(data.saturation)} bar`
+      : "Sin cruce con la envolvente"],
+    ["Cricondenterma estimada", `${format.format(toCelsius(data.cricondentherm))} °C`],
+    ["Líquido en superficie", `${detailedFormat.format(data.surface_liquid_percent)} % vol.`],
+  ];
+  if (data.standard_gor !== null) items.push(["GOR a 15 °C y 1,01325 bar", `${format.format(data.standard_gor)} L/L`]);
+  summary.replaceChildren(...items.map(([label, value]) => {
+    const item = document.createElement("div");
+    const term = document.createElement("dt");
+    const description = document.createElement("dd");
+    term.textContent = label;
+    description.textContent = value;
+    item.append(term, description);
+    return item;
+  }));
+  document.querySelector("#pvt-criteria").textContent = data.standard_gor !== null
+    ? "Para una isoterma de burbuja, se estima petróleo volátil a partir de 178,1 L/L de GOR a condiciones estándar."
+    : "";
+
+  for (const chart of pvtCharts.querySelectorAll(".pvt-plot")) Plotly.purge(chart);
+  pvtCharts.replaceChildren();
+  pvtResults.hidden = false;
+  for (const [code, assay] of Object.entries(data.assays)) {
+    const [title, metrics] = pvtAssays[code];
+    const section = document.createElement("section");
+    section.className = "pvt-assay";
+    const heading = document.createElement("h3");
+    heading.textContent = `${code} · ${title}`;
+    section.append(heading);
+    const note = document.createElement("p");
+    note.textContent = {
+      CCE: data.saturation === null
+        ? "Vref es el volumen a la presión máxima."
+        : "Vref es el volumen a la presión de saturación.",
+      DL: "Se retira todo el gas liberado en cada etapa. El volumen líquido se refiere al volumen a la presión de burbuja.",
+      CVD: "Se retira el gas necesario para recuperar el volumen inicial de la celda.",
+    }[code];
+    section.append(note);
+    if (assay.error) {
+      const warning = document.createElement("p");
+      warning.className = "pvt-warning";
+      warning.textContent = `Ensayo parcial. ${assay.error}`;
+      section.append(warning);
+    }
+    const grid = document.createElement("div");
+    grid.className = "pvt-grid";
+    section.append(grid);
+    pvtCharts.append(section);
+
+    const charts = [];
+    for (const key of metrics) {
+      if (key === "liquid_percent" && code === "CCE" && data.saturation === null) continue;
+      if (!assay.rows.some(row => row[key] != null)) continue;
+      const chart = document.createElement("div");
+      chart.className = "pvt-plot";
+      chart.setAttribute("aria-label", `${code} · ${pvtMetrics[key][0]}`);
+      grid.append(chart);
+      charts.push({ chart, key });
+    }
+
+    // Plotly mide cada tarjeta al iniciar. Completar la grilla fija primero su ancho.
+    for (const { chart, key } of charts) {
+      const [title, defaultUnit, color] = pvtMetrics[key];
+      const unit = key === "liquid_percent" && code !== "CCE"
+        ? (code === "CVD" ? "% del volumen de celda" : "% del volumen a burbuja") : defaultUnit;
+      Plotly.newPlot(chart, [{
+        type: "scatter", mode: "lines+markers", name: title,
+        x: assay.rows.map(row => row.pressure), y: assay.rows.map(row => row[key]),
+        line: { width: 2.5, color }, marker: { size: 5 },
+        hovertemplate: "%{x:.2f} bar · %{y:.4g}<extra>%{fullData.name}</extra>",
+      }], {
+        ...layout,
+        title: { text: title, font: { size: 14, color: "#eef4fa" } },
+        margin: { l: 48, t: 44, r: 14, b: 42 },
+        xaxis: { ...axis, title: { text: "Presión (bar)" }, autorange: "reversed" },
+        yaxis: { ...axis, title: { text: unit } },
+      }, config);
+    }
+  }
+}
+
+async function calculatePvt() {
+  invalidatePvt();
+  const version = pvtVersion;
+  const read = id => document.getElementById(id).valueAsNumber;
+  const kelvin = id => Number((read(id) + kelvinOffset).toFixed(8));
+  const payload = {
+    weights: weights.slice(),
+    temperature: kelvin("reservoir-temperature"),
+    surface_temperature: kelvin("surface-temperature"),
+    surface_pressure: read("surface-pressure"),
+    pressure_max: read("pressure-max"),
+    pressure_min: read("pressure-min"),
+  };
+  pvtStatus.textContent = "Calculando ensayos PVT…";
+  pvtController = new AbortController();
+  try {
+    const response = await fetch("./api/pvt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: pvtController.signal,
+    });
+    const data = await response.json();
+    if (version !== pvtVersion) return;
+    if (!response.ok) throw new Error(data.error || "No se pudieron calcular los ensayos.");
+    pvtData = data;
+    pvtStatus.textContent = `Ensayos a ${format.format(toCelsius(data.temperature))} °C`;
+    if (tabs[1].getAttribute("aria-selected") === "true") drawPvt(data);
+    else if (envelopeData) drawPhase(envelopeData);
+  } catch (error) {
+    if (version !== pvtVersion || error.name === "AbortError") return;
+    pvtStatus.textContent = error instanceof SyntaxError || error instanceof TypeError
+      ? "No se pudo conectar con el cálculo. Vuelve a intentarlo." : error.message;
+  } finally {
+    if (version === pvtVersion) pvtController = null;
+  }
+}
+
+function selectTab(selected) {
+  for (const tab of tabs) {
+    const active = tab === selected;
+    tab.setAttribute("aria-selected", active);
+    tab.tabIndex = active ? 0 : -1;
+    document.getElementById(tab.getAttribute("aria-controls")).hidden = !active;
+  }
+  if (selected === tabs[0]) {
+    if (envelopeData) drawPhase(envelopeData);
+  } else if (pvtData) {
+    if (pvtResults.hidden) drawPvt(pvtData);
+    else for (const chart of pvtCharts.querySelectorAll(".pvt-plot")) Plotly.Plots.resize(chart);
+  } else if (!pvtController && pvtForm.checkValidity()) {
+    calculatePvt();
+  }
+}
+
+tabs.forEach(tab => {
+  tab.addEventListener("click", () => selectTab(tab));
+  tab.addEventListener("keydown", event => {
+    const other = tab === tabs[0] ? tabs[1] : tabs[0];
+    const next = { ArrowLeft: other, ArrowRight: other, Home: tabs[0], End: tabs[1] }[event.key];
+    if (!next) return;
+    event.preventDefault();
+    selectTab(next);
+    next.focus();
+  });
+});
+pvtForm.addEventListener("input", invalidatePvt);
+pvtForm.addEventListener("submit", event => {
+  event.preventDefault();
+  calculatePvt();
+});
 
 document.querySelectorAll('input[name="mode"]').forEach(input => {
   input.addEventListener("change", () => {
