@@ -4,8 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b111b">
-  <meta name="description" content="Explora el efecto de la composición molar sobre la envolvente de fases de una mezcla de 14 componentes.">
+  <meta name="description" content="Explora la envolvente de fases y simula ensayos PVT con modelos composicionales.">
   <title>Envolvente de fases | Laboratorio P–T</title>
+  <script>
+    try {
+      if (localStorage.getItem("laboratorio-tema") === "light") {
+        document.documentElement.dataset.theme = "light";
+      }
+    } catch {}
+  </script>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <script id="settings" type="application/json">{{ settings | tojson }}</script>
   <script defer src="{{ url_for('plotly_js') }}"></script>
@@ -18,7 +25,15 @@
         <span class="brand-mark" aria-hidden="true">P<span>·</span>T</span>
         Laboratorio P–T
       </a>
-      <span class="top-model">Peng–Robinson 78 <span>·</span> QMR</span>
+      <div class="topbar-actions">
+        <span class="top-model">Peng–Robinson 78 <span>·</span> QMR</span>
+        <label class="theme-choice">Tema
+          <select id="theme">
+            <option value="dark">Oscuro</option>
+            <option value="light">Claro</option>
+          </select>
+        </label>
+      </div>
     </div>
   </header>
   <main class="frame">
@@ -98,10 +113,19 @@
         <header class="panel-heading">
           <div>
             <h2 id="controls-title">Composición</h2>
-            <p>Edita la mezcla de 14 componentes</p>
+            <p id="active-model">Modelo integrado · 14 componentes</p>
           </div>
         </header>
-        <fieldset class="segmented">
+        <div class="model-import">
+          <div class="model-actions">
+            <button id="upload-model" type="button">Cargar Excel</button>
+            <input id="model-file" type="file" accept=".xlsx" hidden>
+            <a href="{{ url_for('static', filename='modelo-ejemplo-10-componentes.xlsx') }}" download>Descargar ejemplo</a>
+          </div>
+          <p id="model-status" role="status"></p>
+          <button id="default-model" class="model-back" type="button" hidden>Volver al modelo integrado</button>
+        </div>
+        <fieldset id="composition-mode" class="segmented">
           <legend class="sr-only">Modo de edición</legend>
           <label><input type="radio" value="groups" name="mode" checked><span>Por grupos</span></label>
           <label><input type="radio" value="individual" name="mode"><span>Individual</span></label>

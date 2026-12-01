@@ -1,12 +1,23 @@
 # Envolvente de fases interactiva
 
-Explorador didáctico de envolventes P–T para una mezcla de 14 componentes. Conserva la ecuación de estado Peng–Robinson 78, la regla de mezcla QMR y los parámetros del modelo original, con el cálculo en Python mediante [yaeos](https://pypi.org/project/yaeos/).
+Explorador didáctico de envolventes P–T y ensayos PVT con un modelo integrado de 14 componentes y carga de modelos desde Excel. Usa la ecuación de estado Peng–Robinson 78 y la regla de mezcla QMR, con el cálculo en Python mediante [yaeos](https://pypi.org/project/yaeos/). El selector **Tema** guarda la preferencia claro u oscuro en el navegador.
 
 ## Modos de composición
 
 - **Por grupos.** Los controles fijan los porcentajes molares de Intermedios y Pesados. Los Gases completan el total. Cada grupo conserva sus proporciones internas al cambiar su participación.
 - **Individual.** Cada componente tiene un deslizador y un campo numérico de peso. Editar un peso deja intactos los demás pesos. La fracción que entra al modelo es `100 × peso / suma de pesos` y aparece junto al control y en el gráfico de composición. Puedes poner cualquier peso en cero.
 - Ambos modos editan la misma mezcla. **Restaurar solo gases** vuelve al punto de partida en el modo activo. El trazado P–T se recalcula al soltar un deslizador o confirmar el campo numérico. Se necesitan al menos dos componentes con peso positivo para calcular una envolvente de mezcla. Puede haber mezclas para las que el algoritmo no converge.
+
+## Modelos desde Excel
+
+Descarga el [ejemplo de 10 componentes](static/modelo-ejemplo-10-componentes.xlsx) y súbelo con **Cargar Excel**, en el panel **Composición**. El mismo modelo se aplica al diagrama P–T y a los ensayos PVT. A 100 °C, el ejemplo simula un gas y condensado con una presión de rocío de aproximadamente 319,75 bar.
+
+| Hoja | Columnas en orden | Contenido |
+|---|---|---|
+| `Componentes` | `nombre`, `Tc_K`, `Pc_bar`, `omega`, `z` | De 2 a 30 componentes con nombres únicos. Temperatura crítica en kelvin, presión crítica en bar, factor acéntrico y peso molar entre 0 y 100. Incluye al menos dos pesos positivos. |
+| `Interacciones` (opcional) | `componente_1`, `componente_2`, `kij`, `lij` (opcional) | Cada par aparece una sola vez y se usa simétricamente. Los pares omitidos y los valores `lij` vacíos equivalen a cero. |
+
+Usa un archivo `.xlsx` de hasta 512 KiB con valores directos en las hojas de datos. La app normaliza los pesos a 100 % molar. Puedes editar la composición componente por componente y restaurarla con **Restaurar composición del Excel**. El modelo cargado dura hasta recargar la página. **Volver al modelo integrado** recupera la composición que tenías antes de importar.
 
 ## Ensayos PVT
 

@@ -1,5 +1,6 @@
 """Modelo Peng–Robinson 78 con regla QMR y cálculo de envolventes P–T."""
 
+from dataclasses import dataclass
 from functools import lru_cache
 from threading import Lock
 
@@ -81,17 +82,33 @@ ALL_GROUPS = ["Gases", "Intermedios", "Pesados"]
 # ---------------------------------------------------------------------------
 # Variantes pre-instanciadas del modelo
 # ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class EOSParameters:
+    tc: tuple
+    pc: tuple
+    omega: tuple
+    kij: tuple
+    lij: tuple
+
+
+DEFAULT_EOS = EOSParameters(
+    tuple(tc_full), tuple(pc_full), tuple(w_full),
+    tuple(map(tuple, kij_full)), tuple(map(tuple, lij_full)),
+)
+
+
 class ModelVariant:
     """Modelo con un subconjunto específico de componentes."""
 
-    def __init__(self, component_indices):
+    def __init__(self, component_indices, eos):
         self.indices = sorted(component_indices)
         self.nc = len(self.indices)
-        self.tc = [tc_full[i] for i in self.indices]
-        self.pc = [pc_full[i] for i in self.indices]
-        self.w = [w_full[i] for i in self.indices]
-        self.kij = kij_full[np.ix_(self.indices, self.indices)]
-        self.lij = lij_full[np.ix_(self.indices, self.indices)]
+        self.tc = [eos.tc[i] for i in self.indices]
+        self.pc = [eos.pc[i] for i in self.indices]
+        self.w = [eos.omega[i] for i in self.indices]
+        subset = np.ix_(self.indices, self.indices)
+        self.kij = np.asarray(eos.kij)[subset]
+        self.lij = np.asarray(eos.lij)[subset]
         self.mixrule = QMR(kij=self.kij, lij=self.lij)
         self.model = PengRobinson78(self.tc, self.pc, self.w, mixrule=self.mixrule)
 
@@ -157,20 +174,20 @@ _SOLVER_LOCK = Lock()
 
 
 @lru_cache(maxsize=16)
-def _variant(indices):
-    return ModelVariant(indices)
+def _variant(indices, eos):
+    return ModelVariant(indices, eos)
 
 
 @lru_cache(maxsize=128)
-def _envelope_cached(z_key):
+def _envelope_cached(z_key, eos):
     indices = tuple(i for i, value in enumerate(z_key) if value > 0)
     if len(indices) < 2:
         return None
-    return _variant(indices).compute_envelope(z_key)
+    return _variant(indices, eos).compute_envelope(z_key)
 
 
-def compute_envelope(raw):
-    """Calcula con los componentes presentes y sus parámetros binarios originales."""
+def compute_envelope(raw, eos=DEFAULT_EOS):
+    """Calcula con los componentes presentes y sus parámetros binarios."""
     z = np.asarray(raw, dtype=float)
     total = z.sum()
     if total <= 0:
@@ -178,10 +195,10 @@ def compute_envelope(raw):
 
     # yaeos administra objetos nativos. Serializar el acceso a las variantes.
     with _SOLVER_LOCK:
-        return _envelope_cached(tuple(z / total))
+        return _envelope_cached(tuple(z / total), eos)
 
 
-def compute_pvt(raw, temperature, pressure_max, pressure_min, surface_t, surface_p):
+def compute_pvt(raw, temperature, pressure_max, pressure_min, surface_t, surface_p, eos=DEFAULT_EOS):
     """Reutiliza la misma mezcla, envolvente y acceso serializado al EOS."""
     from pvt_model import simulate
 
@@ -189,8 +206,8 @@ def compute_pvt(raw, temperature, pressure_max, pressure_min, surface_t, surface
     z = z / z.sum()
     indices = tuple(np.flatnonzero(z))
     with _SOLVER_LOCK:
-        envelope = _envelope_cached(tuple(z))
+        envelope = _envelope_cached(tuple(z), eos)
         return simulate(
-            _variant(indices).model, z[list(indices)], envelope,
+            _variant(indices, eos).model, z[list(indices)], envelope,
             temperature, pressure_max, pressure_min, surface_t, surface_p,
         )

@@ -5,12 +5,14 @@ from math import isfinite
 
 from flask import Flask, Response, jsonify, render_template, request
 from plotly.offline import get_plotlyjs
+from werkzeug.exceptions import RequestEntityTooLarge
 
 import envelope_model as model
+from model_excel import MAX_UPLOAD_BYTES, ModelError, read_model_excel, validate_model
 from pvt_model import PVTError, STANDARD_P, STANDARD_T
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 8192
+app.config["MAX_CONTENT_LENGTH"] = 256 * 1024
 
 COMPONENT_LABELS = [
     "N₂", "CO₂", "C₁", "C₂", "C₃", "iC₄", "nC₄", "iC₅", "nC₅", "C₆",
@@ -51,26 +53,58 @@ def points(temperatures, pressures):
     ]
 
 
-def read_weights(payload):
+@app.errorhandler(RequestEntityTooLarge)
+def request_too_large(_error):
+    return jsonify(error="El archivo o la solicitud excede el tamaño permitido."), 413
+
+
+@app.post("/api/model")
+def upload_model():
+    request.max_content_length = MAX_UPLOAD_BYTES + 8192
+    upload = request.files.get("file")
+    if not upload or not upload.filename.lower().endswith(".xlsx"):
+        return jsonify(error="Selecciona un archivo .xlsx."), 400
+    content = upload.stream.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        return request_too_large(None)
+    try:
+        return jsonify(model=read_model_excel(content))
+    except ModelError as exc:
+        return jsonify(error=str(exc)), 422
+
+
+def read_weights(payload, count):
     weights = payload.get("weights") if isinstance(payload, dict) else None
     if (
         not isinstance(weights, list)
-        or len(weights) != model.nc_full
+        or len(weights) != count
         or any(type(weight) not in (int, float) or not 0 <= weight <= 100 for weight in weights)
     ):
-        return None, (jsonify(error="Ingresa 14 pesos válidos entre 0 y 100."), 400)
+        return None, (jsonify(error=f"Ingresa {count} pesos válidos entre 0 y 100."), 400)
 
     if sum(weight > 0 for weight in weights) < 2:
         return None, (jsonify(error="La envolvente de mezcla requiere al menos dos componentes con peso positivo."), 422)
     return weights, None
 
 
+def read_calculation(payload):
+    definition = payload.get("model") if isinstance(payload, dict) else None
+    eos = model.DEFAULT_EOS
+    if definition is not None:
+        try:
+            _, eos = validate_model(definition)
+        except ModelError as exc:
+            return None, None, (jsonify(error=str(exc)), 400)
+    weights, error = read_weights(payload, len(eos.tc))
+    return weights, eos, error
+
+
 @app.post("/api/envelope")
 def envelope():
-    weights, error = read_weights(request.get_json(silent=True))
+    weights, eos, error = read_calculation(request.get_json(silent=True))
     if error:
         return error
-    result = model.compute_envelope(weights)
+    result = model.compute_envelope(weights, eos)
     if result is None:
         return jsonify(error="El modelo no convergió para esta composición."), 422
 
@@ -88,7 +122,7 @@ def envelope():
 @app.post("/api/pvt")
 def pvt():
     payload = request.get_json(silent=True)
-    weights, error = read_weights(payload)
+    weights, eos, error = read_calculation(payload)
     if error:
         return error
 
@@ -108,7 +142,7 @@ def pvt():
         if type(value) not in (int, float) or not 0.01 <= value <= 2500:
             return jsonify(error=f"La presión {label} debe estar entre 0,01 y 2500 bar."), 400
     try:
-        result = model.compute_pvt(weights, temperature, pressure_max, pressure_min, surface_t, surface_p)
+        result = model.compute_pvt(weights, temperature, pressure_max, pressure_min, surface_t, surface_p, eos)
     except PVTError as exc:
         return jsonify(error=str(exc)), 422
     return jsonify(result)

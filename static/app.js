@@ -1,15 +1,18 @@
 "use strict";
 
-const { reference, groups, components } = JSON.parse(document.querySelector("#settings").textContent);
+const { reference, groups, components: defaultComponents } = JSON.parse(document.querySelector("#settings").textContent);
 const groupNames = ["Gases", "Intermedios", "Pesados"];
-const colors = { Gases: "#56e4cb", Intermedios: "#82a7ff", Pesados: "#c49cf7" };
-const groupFor = components.map((_, index) => groupNames.find(name => groups[name].includes(index)));
+const colors = { Gases: "--teal", Intermedios: "--blue", Pesados: "--purple" };
+const groupFor = defaultComponents.map((_, index) => groupNames.find(name => groups[name].includes(index)));
 const sum = values => values.reduce((total, value) => total + value, 0);
 const normalize = values => {
   const total = sum(values);
   return values.map(value => total > 0 ? value * 100 / total : 0);
 };
-const referenceMolar = normalize(reference);
+let components = defaultComponents;
+let referenceMolar = normalize(reference);
+let customModel = null;
+let originalComposition;
 const initialWeights = normalize(reference.map((weight, i) => groupFor[i] === "Gases" ? weight : 0));
 const initialProfiles = () => Object.fromEntries(groupNames.map(name => [
   name, normalize(groups[name].map(i => reference[i])).map(value => value / 100),
@@ -21,6 +24,11 @@ const phasePlot = document.querySelector("#phase-plot");
 const phaseStatus = document.querySelector("#phase-status");
 const criticalValues = document.querySelector("#critical-values");
 const plotMessage = document.querySelector("#plot-message");
+const reset = document.querySelector("#reset");
+const modelFile = document.querySelector("#model-file");
+const modelStatus = document.querySelector("#model-status");
+const defaultModelButton = document.querySelector("#default-model");
+let importController;
 
 let weights = initialWeights.slice();
 let profiles = initialProfiles();
@@ -64,7 +72,7 @@ function rememberProfiles() {
 function setValue(key, value) {
   if (mode === "individual") {
     weights[key] = value;
-    rememberProfiles();
+    if (!customModel) rememberProfiles();
     return;
   }
 
@@ -98,7 +106,7 @@ function createSlider(label, key, group, individual) {
   const slider = row.querySelector('input[type="range"]');
   const title = row.querySelector("label");
   slider.id = `slider-${key}`;
-  slider.style.setProperty("--accent", colors[group]);
+  slider.style.setProperty("--accent", `var(${colors[group]})`);
   title.htmlFor = slider.id;
   title.textContent = label;
   numeric.setAttribute("aria-label", individual ? `Peso de ${label}` : `Porcentaje molar de ${label}`);
@@ -137,7 +145,13 @@ function renderControls() {
     ? "Ajusta Intermedios y Pesados. Los gases completan el porcentaje restante."
     : "Edita el peso de cada componente. La mezcla se normaliza a 100 % molar.";
 
-  if (mode === "groups") {
+  if (customModel) {
+    components.forEach((name, index) => {
+      const entry = createSlider(name, index, "Gases", true);
+      rows.push(entry);
+      controls.append(entry.row);
+    });
+  } else if (mode === "groups") {
     for (const name of groupNames.slice(1)) {
       const entry = createSlider(name, name, name, false);
       rows.push(entry);
@@ -168,13 +182,13 @@ function renderShares() {
   shares.append(bar);
   shareRows = groupNames.map(name => {
     const segment = document.createElement("i");
-    segment.style.background = colors[name];
+    segment.style.background = `var(${colors[name]})`;
     bar.append(segment);
     const stat = document.createElement("div");
     stat.className = "share-stat";
     const label = document.createElement("span");
     const swatch = document.createElement("i");
-    swatch.style.background = colors[name];
+    swatch.style.background = `var(${colors[name]})`;
     label.append(swatch, name);
     const value = document.createElement("output");
     stat.append(label, value);
@@ -185,7 +199,7 @@ function renderShares() {
 
 function updateComposition() {
   const molar = normalize(weights);
-  const amounts = groupShares(molar);
+  const amounts = customModel ? {} : groupShares(molar);
   for (const { slider, numeric, molar: readout, key } of rows) {
     const value = mode === "groups" ? amounts[key] : weights[key];
     const rounded = Number(value.toFixed(6));
@@ -196,43 +210,53 @@ function updateComposition() {
     numeric.value = rounded;
     if (readout) readout.textContent = `${detailedFormat.format(molar[key])} % mol`;
   }
-  for (const { segment, value, name } of shareRows) {
-    segment.style.width = `${amounts[name]}%`;
-    value.textContent = `${format.format(amounts[name])} %`;
+  if (!customModel) {
+    for (const { segment, value, name } of shareRows) {
+      segment.style.width = `${amounts[name]}%`;
+      value.textContent = `${format.format(amounts[name])} %`;
+    }
   }
   cancelAnimationFrame(graphFrame);
   graphFrame = requestAnimationFrame(() => drawComposition(molar));
 }
 
-const layout = {
-  autosize: true,
-  paper_bgcolor: "transparent",
-  plot_bgcolor: "transparent",
-  font: { family: "Inter, system-ui, sans-serif", size: 12, color: "#a3b3c8" },
-  hoverlabel: { bgcolor: "#182638", bordercolor: "#36506b", font: { color: "#eef4fa" } },
-  showlegend: false,
-};
-const axis = {
-  gridcolor: "#243143",
-  zeroline: false,
-  linecolor: "#36475b",
-  showline: true,
-  automargin: true,
-  ticks: "outside",
-  tickcolor: "#36475b",
-};
+function plotStyle() {
+  const style = getComputedStyle(document.documentElement);
+  const color = name => style.getPropertyValue(name).trim();
+  return {
+    color,
+    layout: {
+      autosize: true,
+      paper_bgcolor: "transparent",
+      plot_bgcolor: "transparent",
+      font: { family: "Inter, system-ui, sans-serif", size: 12, color: color("--muted") },
+      hoverlabel: { bgcolor: color("--tooltip"), bordercolor: color("--axis"), font: { color: color("--text") } },
+      showlegend: false,
+    },
+    axis: {
+      gridcolor: color("--grid"),
+      zeroline: false,
+      linecolor: color("--axis"),
+      showline: true,
+      automargin: true,
+      ticks: "outside",
+      tickcolor: color("--axis"),
+    },
+  };
+}
 const config = { responsive: true, displayModeBar: false, scrollZoom: false };
 
 function drawComposition(molar) {
+  const { color, layout, axis } = plotStyle();
   const bars = {
     type: "bar", x: components, y: molar,
-    marker: { color: groupFor.map(name => colors[name]) },
+    marker: { color: customModel ? color("--teal") : groupFor.map(name => color(colors[name])) },
     width: 0.55,
     hovertemplate: "%{x}<br>%{y:.4f} % molar<extra></extra>",
   };
   const markers = {
     type: "scatter", mode: "markers", x: components, y: referenceMolar,
-    marker: { symbol: "line-ew", size: 12, line: { color: "#d5e1ee", width: 2 } },
+    marker: { symbol: "line-ew", size: 12, line: { color: color("--reference"), width: 2 } },
     hovertemplate: "%{x}<br>Referencia: %{y:.4f} % molar<extra></extra>",
   };
   const narrow = document.querySelector("#composition-plot").clientWidth < 530;
@@ -246,10 +270,11 @@ function drawComposition(molar) {
 }
 
 function drawPhase(data) {
+  const { color, layout, axis } = plotStyle();
   const traces = [];
   const branches = [
-    { kind: "liquid", label: "Burbuja", color: "#56e4cb" },
-    { kind: "vapor", label: "Rocío", color: "#ffbb78" },
+    { kind: "liquid", label: "Burbuja", color: color("--teal") },
+    { kind: "vapor", label: "Rocío", color: color("--orange") },
   ];
 
   if (data) {
@@ -272,7 +297,7 @@ function drawPhase(data) {
       traces.push({
         type: "scatter", mode: "markers", name: "Crítico",
         x: data.critical.map(point => toCelsius(point[0])), y: data.critical.map(point => point[1]),
-        marker: { color: "#eef4fa", size: 10, symbol: "diamond", line: { color: "#111a28", width: 1.5 } },
+        marker: { color: color("--text"), size: 10, symbol: "diamond", line: { color: color("--panel"), width: 1.5 } },
         hovertemplate: "%{x:.1f} °C · %{y:.2f} bar<extra>Crítico</extra>",
       });
     }
@@ -289,7 +314,7 @@ function drawPhase(data) {
       traces.push({
         type: "scatter", mode: "markers", name: "Saturación PVT",
         x: [isothermTemperature], y: [isotherm.saturation],
-        marker: { color: "#82a7ff", symbol: "circle-open", size: 13, line: { width: 2 } },
+        marker: { color: color("--blue"), symbol: "circle-open", size: 13, line: { width: 2 } },
         hovertemplate: "%{x:.2f} °C · %{y:.2f} bar<extra>Saturación PVT</extra>",
       });
     }
@@ -304,7 +329,7 @@ function drawPhase(data) {
     ...layout,
     shapes: isotherm ? [{
       type: "line", x0: isothermTemperature, x1: isothermTemperature,
-      yref: "paper", y0: 0, y1: 1, line: { color: "#82a7ff", dash: "dot", width: 1.5 },
+      yref: "paper", y0: 0, y1: 1, line: { color: color("--blue"), dash: "dot", width: 1.5 },
     }] : [],
     margin: { l: 54, t: 14, r: 16, b: 51 },
     xaxis: {
@@ -351,7 +376,7 @@ async function calculateEnvelope(values, version) {
     const response = await fetch("./api/envelope", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ weights: values }),
+      body: JSON.stringify({ weights: values, model: customModel }),
       signal: controller.signal,
     });
     const data = await response.json();
@@ -382,11 +407,11 @@ async function calculateEnvelope(values, version) {
 }
 
 const pvtMetrics = {
-  relative_volume: ["Volumen relativo", "V / Vref", "#56e4cb"],
-  liquid_percent: ["Volumen de líquido", "% del volumen total", "#82a7ff"],
-  z_factor: ["Factor de compresibilidad", "Z total", "#ffbb78"],
-  produced_percent: ["Gas acumulado retirado", "% molar de la carga inicial", "#56e4cb"],
-  gas_z: ["Factor de compresibilidad del gas", "Z del gas", "#ffbb78"],
+  relative_volume: ["Volumen relativo", "V / Vref", "--teal"],
+  liquid_percent: ["Volumen de líquido", "% del volumen total", "--blue"],
+  z_factor: ["Factor de compresibilidad", "Z total", "--orange"],
+  produced_percent: ["Gas acumulado retirado", "% molar de la carga inicial", "--teal"],
+  gas_z: ["Factor de compresibilidad del gas", "Z del gas", "--orange"],
 };
 const pvtAssays = {
   CCE: ["Expansión a composición constante", ["relative_volume", "liquid_percent", "z_factor"]],
@@ -404,6 +429,7 @@ function invalidatePvt() {
 }
 
 function drawPvt(data) {
+  const { color, layout, axis } = plotStyle();
   const summary = document.querySelector("#pvt-summary");
   const saturationLabel = { bubble: "Burbuja", dew: "Rocío", critical: "Crítico" }[data.kind];
   const items = [
@@ -471,17 +497,17 @@ function drawPvt(data) {
 
     // Plotly mide cada tarjeta al iniciar. Completar la grilla fija primero su ancho.
     for (const { chart, key } of charts) {
-      const [title, defaultUnit, color] = pvtMetrics[key];
+      const [title, defaultUnit, stroke] = pvtMetrics[key];
       const unit = key === "liquid_percent" && code !== "CCE"
         ? (code === "CVD" ? "% del volumen de celda" : "% del volumen a burbuja") : defaultUnit;
       Plotly.newPlot(chart, [{
         type: "scatter", mode: "lines+markers", name: title,
         x: assay.rows.map(row => row.pressure), y: assay.rows.map(row => row[key]),
-        line: { width: 2.5, color }, marker: { size: 5 },
+        line: { width: 2.5, color: color(stroke) }, marker: { size: 5 },
         hovertemplate: "%{x:.2f} bar · %{y:.4g}<extra>%{fullData.name}</extra>",
       }], {
         ...layout,
-        title: { text: title, font: { size: 14, color: "#eef4fa" } },
+        title: { text: title, font: { size: 14, color: color("--text") } },
         margin: { l: 48, t: 44, r: 14, b: 42 },
         xaxis: { ...axis, title: { text: "Presión (bar)" }, autorange: "reversed" },
         yaxis: { ...axis, title: { text: unit } },
@@ -497,6 +523,7 @@ async function calculatePvt() {
   const kelvin = id => Number((read(id) + kelvinOffset).toFixed(8));
   const payload = {
     weights: weights.slice(),
+    model: customModel,
     temperature: kelvin("reservoir-temperature"),
     surface_temperature: kelvin("surface-temperature"),
     surface_pressure: read("surface-pressure"),
@@ -569,11 +596,92 @@ document.querySelectorAll('input[name="mode"]').forEach(input => {
   });
 });
 
-document.querySelector("#reset").addEventListener("click", () => {
-  weights = initialWeights.slice();
-  profiles = initialProfiles();
+reset.addEventListener("click", () => {
+  weights = (customModel ? referenceMolar : initialWeights).slice();
+  if (!customModel) profiles = initialProfiles();
   updateComposition();
   scheduleEnvelope();
+});
+
+function renderModel(fileName) {
+  const imported = Boolean(customModel);
+  const label = imported ? fileName : "Modelo integrado";
+  document.querySelector("#active-model").textContent = `${label} · ${components.length} componentes`;
+  document.querySelector("#composition-mode").hidden = imported;
+  defaultModelButton.hidden = !imported;
+  shares.hidden = imported;
+  controls.classList.toggle("imported-controls", imported);
+  reset.textContent = imported ? "Restaurar composición del Excel" : "Restaurar solo gases";
+  renderControls();
+  scheduleEnvelope();
+}
+
+document.querySelector("#upload-model").addEventListener("click", () => modelFile.click());
+modelFile.addEventListener("change", async () => {
+  const file = modelFile.files[0];
+  modelFile.value = "";
+  if (!file) return;
+  importController?.abort();
+  const upload = new AbortController();
+  importController = upload;
+  delete modelStatus.dataset.error;
+  modelStatus.textContent = "Leyendo modelo Excel…";
+  try {
+    const form = new FormData();
+    form.append("file", file);
+    const response = await fetch("./api/model", { method: "POST", body: form, signal: upload.signal });
+    const data = await response.json();
+    if (importController !== upload) return;
+    if (!response.ok) throw new Error(data.error || "No se pudo cargar el modelo Excel.");
+    originalComposition ??= { weights, profiles, mode };
+    customModel = data.model;
+    components = customModel.components.map(component => component.nombre);
+    referenceMolar = normalize(customModel.components.map(component => component.z));
+    weights = referenceMolar.slice();
+    mode = "individual";
+    modelStatus.textContent = "Modelo cargado.";
+    renderModel(file.name);
+  } catch (error) {
+    if (importController !== upload || error.name === "AbortError") return;
+    modelStatus.dataset.error = "";
+    modelStatus.textContent = error instanceof SyntaxError || error instanceof TypeError
+      ? "No se pudo conectar con la carga de modelos. Vuelve a intentarlo." : error.message;
+  } finally {
+    if (importController === upload) importController = null;
+  }
+});
+
+defaultModelButton.addEventListener("click", () => {
+  importController?.abort();
+  importController = null;
+  ({ weights, profiles, mode } = originalComposition);
+  originalComposition = null;
+  customModel = null;
+  components = defaultComponents;
+  referenceMolar = normalize(reference);
+  modelStatus.textContent = "";
+  delete modelStatus.dataset.error;
+  renderModel();
+  document.querySelector("#upload-model").focus();
+});
+
+const themeChoice = document.querySelector("#theme");
+const updateThemeColor = () => document.querySelector('meta[name="theme-color"]')
+  .setAttribute("content", plotStyle().color("--bg"));
+themeChoice.value = document.documentElement.dataset.theme || "dark";
+updateThemeColor();
+themeChoice.addEventListener("change", () => {
+  const theme = themeChoice.value;
+  document.documentElement.dataset.theme = theme;
+  try {
+    localStorage.setItem("laboratorio-tema", theme);
+  } catch {}
+  updateThemeColor();
+  updateComposition();
+  if (tabs[0].getAttribute("aria-selected") === "true") drawPhase(envelopeData);
+  if (!pvtData) return;
+  if (tabs[1].getAttribute("aria-selected") === "true") drawPvt(pvtData);
+  else pvtResults.hidden = true;
 });
 
 renderShares();
